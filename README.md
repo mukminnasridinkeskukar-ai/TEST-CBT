@@ -14,23 +14,25 @@ test-cbt/
 │   ├── index.html             # Struktur halaman (splash 3 detik, shell aplikasi)
 │   ├── style.css              # Desain Healthcare Government Premium (responsif)
 │   └── script.js              # Seluruh logika: router, CBT engine, panel admin
-├── backend/                   # Deploy ke Cloudflare Workers
+├── backend/                   # Deploy ke Cloudflare Workers (repo yang sama)
 │   ├── src/
-│   │   ├── index.js           # Router + cron finalisasi otomatis
+│   │   ├── index.js           # Router + migrasi otomatis + cron finalisasi
 │   │   ├── db.js              # Neon serverless driver (q stateless + tx transaksional)
-│   │   ├── auth.js            # Sesi token, bcrypt via pgcrypto, role check
+│   │   ├── migrate.js         # Migrasi idempotent + seed akun superadmin (bcrypt)
+│   │   ├── schema.js          # Skema kanonik (dari database/schema.sql)
+│   │   ├── auth.js            # Sesi cookie HttpOnly, bcrypt via pgcrypto, role check
 │   │   ├── exam-engine.js     # Mulai/lanjut ujian, snapshot, finalisasi, penilaian
 │   │   ├── util.js            # Validasi, rate limit, audit, CSV, CORS
-│   │   ├── routes-auth.js     # login/logout/me/time/bootstrap superadmin
+│   │   ├── routes-auth.js     # login (set-cookie)/logout/me/time/bootstrap
 │   │   ├── routes-participant.js  # API peserta (me, exam, answer, finish, result)
 │   │   ├── routes-admin-people.js # Peserta, formasi, superadmin, impor, export
 │   │   ├── routes-admin-bank.js   # Bank soal + paket soal (20/100/120)
 │   │   └── routes-admin-exams.js  # Jadwal, monitoring, hasil, dashboard, pengaturan, audit, backup
-│   ├── wrangler.toml          # Konfigurasi Worker + cron
+│   ├── wrangler.toml          # Konfigurasi Worker + cron + variabel superadmin
 │   ├── package.json
 │   └── test/
 │       ├── harness.mjs        # Harness: Worker asli + PostgreSQL lokal (PGlite)
-│       ├── run-e2e.mjs        # 134 pengujian E2E (npm test) — SEMUA LULUS
+│       ├── run-e2e.mjs        # 152 pengujian E2E (npm test) — SEMUA LULUS
 │       └── preview-server.mjs # Server demo lokal: frontend+API+data contoh
 ├── database/
 │   └── schema.sql             # Skema Neon PostgreSQL (19 tabel, indeks, trigger, seed)
@@ -46,25 +48,27 @@ test-cbt/
 ## Arsitektur
 
 ```
-Browser (index.html + style.css + script.js)
-   │  fetch JSON + Bearer token (GitHub Pages)
+Browser (index.html + style.css + script.js)   ← TANPA localStorage/sessionStorage
+   │  fetch JSON + cookie sesi HttpOnly (credentials: include)
    ▼
-Cloudflare Worker (API + RBAC + validasi + rate limit + audit)
+Cloudflare Worker (migrasi otomatis + API + RBAC + CSRF guard + rate limit + audit)
    │  @neondatabase/serverless  (HTTP stateless + WebSocket transaksional)
    ▼
-Neon PostgreSQL (19 tabel, UUID, FK, soft delete, snapshot soal)
+Neon PostgreSQL (19 tabel, UUID, FK, soft delete, snapshot soal, seed superadmin)
 ```
 
-Prinsip keamanan yang diterapkan dan **teruji** (lihat `backend/test/run-e2e.mjs`, 134/134 lulus):
+Prinsip keamanan yang diterapkan dan **teruji** (lihat `backend/test/run-e2e.mjs`, 152/152 lulus):
 
-1. Timer berbasis server (`started_at`/`deadline_at` disimpan; refresh tidak mengubah waktu).
-2. Jawaban tersimpan di database (autosave per klik, outbox resinkron saat koneksi kembali).
-3. Peserta tidak dapat mengubah waktu, kunci jawaban, bank soal, paket peserta lain, atau mengulang ujian (semua divalidasi per-request di backend; kunci jawaban **tidak pernah** dikirim ke frontend).
-4. Paket soal terkunci + snapshot permanen sebelum/di awal ujian; perubahan bank soal setelahnya tidak memengaruhi peserta.
-5. Jawaban dikunci setelah finalisasi (PESERTA / WAKTU_HABIS otomatis via heartbeat, akses lazy, dan cron per menit).
-6. Password bcrypt (pgcrypto) di dalam database; token sesi disimpan sebagai SHA-256; kedaluwarsa 12 jam; reset password mencabut semua sesi.
-7. Rate limiting login & API, CORS ketat ke origin GitHub Pages, validasi ketat seluruh input.
-8. Audit log menyeluruh (login, jawaban, koneksi, finalisasi, CRUD admin, pengaturan, export/backup).
+1. **Migrasi & inisialisasi otomatis, idempotent**: saat request pertama/cron, backend membuat seluruh tabel (`IF NOT EXISTS`, data lama tidak disentuh), seed peran/pengaturan, dan **memastikan akun `superadmin` tersedia di Neon** — aktif, role SUPERADMIN, password **bcrypt** dari secret (default `Admin@2026!Kukar`), tanpa duplikat, tanpa verifikasi email/persetujuan.
+2. **Tanpa localStorage/sessionStorage** — nol panggilan di frontend (diverifikasi grep); seluruh data & sesi melalui backend ke Neon.
+3. **Sesi berbasis server dengan cookie aman**: `cbt_session` HttpOnly+Secure+SameSite=None, kedaluwarsa 12 jam, hanya SHA-256 hash di database; logout/reset password mencabut sesi; proteksi CSRF (header kustom wajib untuk mutasi) + validasi Origin + CORS kredensial ketat.
+4. Timer berbasis server (`started_at`/`deadline_at` disimpan; refresh tidak mengubah waktu).
+5. Jawaban tersimpan di database (autosave per klik; outbox memori + flush `keepalive` saat halaman ditutup).
+6. Peserta tidak dapat mengubah waktu, kunci jawaban, bank soal, paket peserta lain, atau mengulang ujian (validasi per-request; kunci jawaban **tidak pernah** dikirim ke frontend).
+7. Paket soal terkunci + snapshot permanen sebelum/di awal ujian; perubahan bank soal setelahnya tidak memengaruhi peserta.
+8. Jawaban dikunci setelah finalisasi (PESERTA / WAKTU_HABIS otomatis via heartbeat, akses lazy, dan cron per menit).
+9. Password bcrypt (pgcrypto) di dalam database; rate limiting login 10/5 menit per IP+username.
+10. Audit log menyeluruh (login, jawaban, koneksi, finalisasi, CRUD admin, pengaturan, migrasi, export/backup).
 
 ## Rumus Penilaian
 
@@ -98,13 +102,13 @@ Formasi → Bank Soal (≥20 umum, ≥100 khusus/formasi aktif)
 
 ## Pengujian yang Telah Dilakukan (Wajib §16)
 
-Seluruh 23 poin pengujian spesifikasi dijalankan otomatis (`npm test`) terhadap PostgreSQL asli — termasuk: login multiuser, keamanan akses peserta (403 untuk semua endpoint admin), paket 20+100=120 bebas duplikat & sesuai formasi, imunitas snapshot terhadap perubahan bank soal, anti-benturan jadwal, timer server (deadline = mulai+durasi), autosave + pulih setelah refresh, izin soal peserta lain (403), finalisasi WAKTU_HABIS otomatis + nilai terproses, dua peserta bersamaan dengan progres terpisah, monitoring, penilaian 75.00, penilaian berbobot 50.00 (wU=1,wK=3), penguncian jawaban pasca-selesai, visibilitas nilai sesuai kebijakan, export CSV peserta/hasil, backup JSON, audit log 12 jenis aksi, rate limiting login (429), impor CSV all-or-nothing, reset password yang mencabut sesi, dan nonaktif-aktifkan akun.
+Seluruh 23 poin pengujian spesifikasi dijalankan otomatis (`npm test`, **152 kasus uji**, 152/152 lulus) terhadap PostgreSQL asli, dimulai dari **database kosong** sehingga jalur migrasi otomatis + seeding superadmin diuji persis seperti produksi — termasuk: migrasi idempotent tanpa duplikat & tanpa menghapus data, penjaminan kredensial superadmin (enforce), login multiuser, keamanan akses peserta (403 untuk semua endpoint admin), paket 20+100=120 bebas duplikat & sesuai formasi, imunitas snapshot terhadap perubahan bank soal, anti-benturan jadwal, timer server (deadline = mulai+durasi), autosave + pulih setelah refresh, izin soal peserta lain (403), finalisasi WAKTU_HABIS otomatis + nilai terproses, dua peserta bersamaan dengan progres terpisah, monitoring, penilaian 75.00, penilaian berbobot 50.00 (wU=1,wK=3), penguncian jawaban pasca-selesai, visibilitas nilai sesuai kebijakan, export CSV peserta/hasil, backup JSON, audit log, rate limiting login (429), impor CSV all-or-nothing, reset password yang mencabut sesi, nonaktif-aktifkan akun, alur sesi cookie murni (HttpOnly/Secure/SameSite) dan proteksi CSRF (403).
 
 ## Catatan Desain
 
 - Zona waktu pelaksanaan **WITA (Asia/Makassar, UTC+8)**; database menyimpan UTC; seluruh tampilan dikonversi ke WITA.
 - Foto peserta dikompres di browser ke rasio 3:4 dan ditampilkan dengan `object-fit: cover` (konsisten, tidak terdistorsi).
-- Token sesi disimpan di `sessionStorage` **hanya sebagai kredensial sementara** — database aplikasi sepenuhnya di Neon PostgreSQL (tanpa localStorage sebagai basis data).
+- **Nol localStorage/sessionStorage**: sesi di-cookie HttpOnly oleh server; outbox jawaban tertunda hanya di memori (sumber kebenaran tetap Neon PostgreSQL).
 - Grafik dashboard memakai Chart.js (CDN) dengan fallback bar HTML bila CDN tidak tersedia.
 
 — Dibangun untuk Dinas Kesehatan Kabupaten Kutai Kartanegara · 2026

@@ -7,8 +7,9 @@ Panduan operasional lengkap untuk pengelola (Superadmin) platform CBT Seleksi Te
 ## 1. Masuk ke Panel
 
 1. Buka alaman frontend (GitHub Pages Anda) → splash 3 detik → halaman login.
-2. Masukkan username & password superadmin (dibuat saat bootstrap instalasi).
-3. Anda masuk ke **Panel Superadmin** dengan menu sidebar:
+2. Masukkan username & password superadmin. Akun **`superadmin`** di-seed otomatis ke database Neon oleh migrasi backend dengan password awal **`Admin@2026!Kukar`** (di-set via secret `SUPERADMIN_PASSWORD` saat deploy).
+3. Setelah login pertama, **segera ganti password**: menu *Akun Superadmin → Reset PW* pada akun Anda sendiri, lalu minta operator deployment menyetel `SUPERADMIN_ENFORCE_CREDENTIALS = "false"` di `wrangler.toml` dan deploy ulang — agar password baru Anda tidak disinkronkan ulang ke nilai awal oleh migrasi.
+4. Anda masuk ke **Panel Superadmin** dengan menu sidebar:
 
 | Grup | Menu |
 |---|---|

@@ -3,8 +3,9 @@
 // Jalankan: npm test  (atau node test/run-e2e.mjs)
 // =====================================================================
 import { createTestEnv, localWita } from './harness.mjs';
+import { _resetMigrateMemo } from '../src/migrate.js';
 
-const { call, dbq } = await createTestEnv();
+const { call, dbq, getJar, clearJar } = await createTestEnv();
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -21,26 +22,37 @@ const section = (t) => console.log(`\n== ${t} ==`);
 
 const witaDate = new Date(Date.now() - 480 * 60000).toISOString().slice(0, 10);
 const LABELS = ['A', 'B', 'C', 'D', 'E'];
+let r;
 
 // =====================================================================
-section('1. Bootstrap & login superadmin');
-let r = await call('POST', '/api/setup/bootstrap', {
-  body: { bootstrap_secret: 'rahasia-bootstrap-uji-2026', username: 'superadmin', password: 'Admin#2026x', full_name: 'Super Admin Utama' },
-});
-check('bootstrap superadmin pertama (201)', r.status === 201, r.body);
-r = await call('POST', '/api/setup/bootstrap', { body: { bootstrap_secret: 'rahasia-bootstrap-uji-2026', username: 'adminkedua', password: 'Admin#2026x', full_name: 'Admin Kedua' } });
-check('bootstrap kedua ditolak (409)', r.status === 409, r.body);
+section('1. Migrasi otomatis & seed superadmin (database mulai kosong)');
+// Tidak ada bootstrap manual: migrasi otomatis dijalankan oleh request
+// pertama — tabel dibuat dan akun superadmin di-seed ke database.
+r = await call('POST', '/api/auth/login', { body: { username: 'superadmin', password: 'Admin@2026!Kukar' } });
+check('login superadmin ter-seed otomatis (200)', r.status === 200 && r.body.data.user?.role === 'SUPERADMIN', r.body);
+check('sesi di-set sebagai cookie HttpOnly+Secure+SameSite', /cbt_session=/.test(r.setCookie || '') && /HttpOnly/i.test(r.setCookie || '') && /SameSite=None/i.test(r.setCookie || '') && /Secure/i.test(r.setCookie || ''), r.setCookie);
+const ADMIN = getJar('cbt_session');
+check('token sesi tersedia untuk klien API (fallback Bearer)', /^[0-9a-f]{64}$/.test(ADMIN || ''), ADMIN?.slice(0, 8));
+
+r = await call('GET', '/api/auth/me', { token: ADMIN });
+check('me → role SUPERADMIN', r.body.data.user.role === 'SUPERADMIN', r.body);
+const admins = (await call('GET', '/api/admin/admins', { token: ADMIN })).body.data.items;
+check('tepat satu akun superadmin (tanpa duplikat)', admins.filter((a) => a.username === 'superadmin').length === 1, admins.map((a) => a.username));
+const supRow = (await dbq(`SELECT u.is_active, u.deleted_at, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE lower(u.username)='superadmin'`))[0];
+check('superadmin aktif, tidak terhapus, role SUPERADMIN', supRow.is_active === true && supRow.deleted_at === null && supRow.role === 'SUPERADMIN', supRow);
+check('password tersimpan sebagai HASH (bukan plaintext)', !String((await dbq(`SELECT password_hash FROM users WHERE lower(username)='superadmin'`))[0].password_hash).includes('Admin@2026'), (await dbq(`SELECT left(password_hash,4) AS p FROM users WHERE lower(username)='superadmin'`))[0]);
+const tbls = await dbq(`SELECT count(*) AS n FROM information_schema.tables WHERE table_schema='public'`);
+check('seluruh tabel aplikasi dibuat oleh migrasi (≥20)', Number(tbls[0].n) >= 20, tbls[0]);
+
+r = await call('POST', '/api/setup/bootstrap', { body: { bootstrap_secret: 'rahasia-bootstrap-uji-2026', username: 'adminkedua', password: 'Admin@2026!Kukar', full_name: 'Admin Kedua' } });
+check('bootstrap ganda ditolak — tanpa duplikat (409)', r.status === 409, r.body);
+r = await call('POST', '/api/setup/bootstrap', { body: { bootstrap_secret: 'SALAHSEKALI12345', username: 'pesertapalsu', password: 'Admin@2026!Kukar', full_name: 'X' } });
+check('bootstrap secret salah → 403', r.status === 403, r.body);
 
 r = await call('POST', '/api/auth/login', { body: { username: 'superadmin', password: 'SALAH' } });
 check('login password salah → 401', r.status === 401, r.body);
 check('CORS header hadir', (r.headers.get('Access-Control-Allow-Origin') || '') === '*', r.headers.get('Access-Control-Allow-Origin'));
 
-r = await call('POST', '/api/auth/login', { body: { username: 'superadmin', password: 'Admin#2026x' } });
-check('login superadmin (200)', r.status === 200 && r.body.data.token, r.body);
-const ADMIN = r.body.data.token;
-
-r = await call('GET', '/api/auth/me', { token: ADMIN });
-check('me → role SUPERADMIN', r.body.data.user.role === 'SUPERADMIN', r.body);
 r = await call('GET', '/api/time');
 check('GET /api/time publik', r.status === 200 && !!r.body.data.server_time);
 
@@ -114,7 +126,7 @@ check('peserta BELUM_DIJADWALKAN', parts.items.every((i) => i.exam_disp === 'BEL
 section('5. Keamanan — peserta tidak boleh akses admin');
 r = await call('POST', '/api/auth/login', { body: { username: 'peserta001', password: 'Peserta#2026' } });
 check('login peserta001', r.status === 200, r.body);
-const P1 = r.body.data.token;
+const P1 = getJar('cbt_session');
 check('login mengembalikan profil peserta', r.body.data.participant?.formation_name === 'Dokter Umum', r.body.data.participant);
 
 for (const [m, p] of [['GET', '/api/admin/participants'], ['GET', '/api/admin/questions'], ['GET', '/api/admin/results'], ['GET', '/api/admin/monitoring'], ['POST', '/api/admin/formations']]) {
@@ -237,7 +249,7 @@ check('question_id invalid → 400', r.status === 400, r.body);
 
 // Ownership: peserta003 mencoba menjawab soal peserta001
 r = await call('POST', '/api/auth/login', { body: { username: 'peserta003', password: 'Peserta#2026' } });
-const P3 = r.body.data.token;
+const P3 = getJar('cbt_session');
 r = await call('PUT', '/api/participant/exam/answer', { token: P3, body: { exam_question_id: qidByNo[1], selected_label: 'A' } });
 check('menjawab soal peserta lain → 403', r.status === 403, r.body);
 
@@ -296,8 +308,8 @@ r = await call('POST', '/api/admin/schedules', { token: ADMIN, body: {
 } });
 check('jadwal peserta004 (window sama, peserta beda)', r.status === 201, r.body);
 
-const P4 = (await call('POST', '/api/auth/login', { body: { username: 'peserta004', password: 'Peserta#2026' } })).body.data.token;
-const P2 = (await call('POST', '/api/auth/login', { body: { username: 'peserta002', password: 'Peserta#2026' } })).body.data.token;
+await call('POST', '/api/auth/login', { body: { username: 'peserta004', password: 'Peserta#2026' } }); const P4 = getJar('cbt_session');
+await call('POST', '/api/auth/login', { body: { username: 'peserta002', password: 'Peserta#2026' } }); const P2 = getJar('cbt_session');
 const ex2 = (await call('POST', '/api/participant/exam/start', { token: P2 })).body.data;
 const ex4 = (await call('POST', '/api/participant/exam/start', { token: P4 })).body.data;
 check('kedua peserta start bersamaan', ex2.questions.length === 120 && ex4.questions.length === 120);
@@ -411,7 +423,7 @@ r = await call('POST', '/api/admin/schedules', { token: ADMIN, body: {
   title: 'Sesi bobot', exam_date: witaDate, start_at: localWita(-2), end_at: localWita(30),
   duration_minutes: 10, target_mode: 'INDIVIDUAL', participant_ids: [reg5], status: 'AKTIF',
 } });
-const P5 = (await call('POST', '/api/auth/login', { body: { username: 'peserta005', password: 'Peserta#2026' } })).body.data.token;
+await call('POST', '/api/auth/login', { body: { username: 'peserta005', password: 'Peserta#2026' } }); const P5 = getJar('cbt_session');
 const ex5 = (await call('POST', '/api/participant/exam/start', { token: P5 })).body.data;
 const snap5 = await dbq(`SELECT pq.id, pq.question_type, pq.correct_label FROM participant_exam_questions pq WHERE pq.participant_exam_id = $1`, [ex5.exam.id]);
 const umums = snap5.filter((s) => s.question_type === 'UMUM').slice(0, 10);
@@ -429,7 +441,7 @@ await call('PUT', '/api/admin/settings', { token: ADMIN, body: { scoring_mode: '
 section('17. Kelola akun: reset password, aktif/nonaktif, superadmin');
 r = await call('POST', '/api/admin/admins', { token: ADMIN, body: { username: 'superadmin2', password: 'Admin2#2026x', full_name: 'Super Admin Dua', email: 'admin2@kukar.test' } });
 check('create superadmin kedua', r.status === 201, r.body);
-const ADMIN2 = (await call('POST', '/api/auth/login', { body: { username: 'superadmin2', password: 'Admin2#2026x' } })).body.data.token;
+await call('POST', '/api/auth/login', { body: { username: 'superadmin2', password: 'Admin2#2026x' } }); const ADMIN2 = getJar('cbt_session');
 check('superadmin2 login', !!ADMIN2);
 r = await call('DELETE', `/api/admin/admins/${(await call('GET', '/api/auth/me', { token: ADMIN2 })).body.data.user.id}`, { token: ADMIN });
 check('hapus superadmin kedua', r.status === 200, r.body);
@@ -462,6 +474,52 @@ check('token palsu → 401', r.status === 401, r.body);
 r = await call('POST', '/api/auth/logout', { token: P3 });
 r = await call('GET', '/api/participant/me', { token: P3 });
 check('logout → sesi mati', r.status === 401, r.status);
+
+// =====================================================================
+section('19. Migrasi idempotent & penjaminan kredensial superadmin');
+const partCountBefore = Number((await dbq(`SELECT count(*) AS n FROM participants`))[0].n);
+const examCountBefore = Number((await dbq(`SELECT count(*) AS n FROM participant_exams`))[0].n);
+const AUD = (await call('GET', '/api/admin/audit-logs?action=DB_MIGRATE&per_page=3', { token: ADMIN })).body.data;
+check('audit DB_MIGRATE tercatat', AUD.total >= 1, AUD.total);
+// Ganti password superadmin (simulasi perubahan oleh admin), lalu paksa
+// pemeriksaan ulang migrasi: default ENFORCE menjamin kredensial awal dapat
+// langsung dipakai login kembali.
+const meAdmin = (await call('GET', '/api/auth/me', { token: ADMIN })).body.data.user;
+r = await call('POST', `/api/admin/admins/${meAdmin.id}/reset-password`, { token: ADMIN, body: { password: 'DiubahOlehAdmin#9' } });
+check('admin mengganti password sendiri', r.status === 200, r.body);
+_resetMigrateMemo();
+r = await call('GET', '/api/time');
+r = await call('POST', '/api/auth/login', { body: { username: 'superadmin', password: 'Admin@2026!Kukar' } });
+check('migrasi ulang: kredensial awal kembali dapat dipakai (enforce)', r.status === 200, r.body);
+const supCount = Number((await dbq(`SELECT count(*) AS n FROM users u JOIN roles rr ON rr.id = u.role_id WHERE rr.name='SUPERADMIN' AND lower(u.username)='superadmin' AND u.deleted_at IS NULL`))[0].n);
+check('tetap satu superadmin — tanpa duplikat', supCount === 1, supCount);
+const partCountAfter = Number((await dbq(`SELECT count(*) AS n FROM participants`))[0].n);
+const examCountAfter = Number((await dbq(`SELECT count(*) AS n FROM participant_exams`))[0].n);
+check('migrasi tidak menghapus/mengubah data pengguna', partCountBefore === partCountAfter && examCountBefore === examCountAfter, { partCountBefore, partCountAfter, examCountBefore, examCountAfter });
+
+// =====================================================================
+section('20. Alur sesi cookie murni (HttpOnly, tanpa token di JS)');
+clearJar();
+r = await call('POST', '/api/auth/login', { useCookie: true, body: { username: 'superadmin', password: 'Admin@2026!Kukar' } });
+check('login via cookie (tanpa token body)', r.status === 200 && !r.body.data.token, r.status);
+check('Set-Cookie: HttpOnly + Secure + SameSite=None', /HttpOnly/i.test(r.setCookie) && /Secure/i.test(r.setCookie) && /SameSite=None/i.test(r.setCookie), r.setCookie);
+r = await call('GET', '/api/auth/me', { useCookie: true });
+check('me via cookie sesi server', r.status === 200 && r.body.data.user.username === 'superadmin', r.body?.data?.user);
+r = await call('POST', '/api/auth/logout', { useCookie: true });
+check('logout menghapus cookie (Max-Age=0)', /Max-Age=0/i.test(r.setCookie || ''), r.setCookie);
+r = await call('GET', '/api/auth/me', { useCookie: true });
+check('sesi habis setelah logout → 401', r.status === 401, r.status);
+r = await call('PUT', '/api/admin/settings', { body: { exam_period_open: true } });
+check('mutasi tanpa sesi → 401', r.status === 401, r.status);
+// Proteksi CSRF: mutasi tanpa header kustom ditolak
+const csrfReq = new Request('https://api.testcbt.local/api/auth/login', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ username: 'x', password: 'y' }),
+});
+const workerMod = (await import('../src/index.js')).default;
+const csrfRes = await workerMod.fetch(csrfReq, { DATABASE_URL: 'pglite://local/test', ALLOWED_ORIGIN: '*', TZ_OFFSET_MINUTES: '480', PASSWORD_SALT_METHOD: 'stub', PASSWORD_SALT_ROUNDS: '4' }, { waitUntil: () => {} });
+check('mutasi tanpa header X-CBT-Client → 403 CSRF_REQUIRED', csrfRes.status === 403 && (await csrfRes.json()).error === 'CSRF_REQUIRED', csrfRes.status);
 
 // =====================================================================
 console.log(`\n==============================`);

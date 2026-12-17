@@ -13,8 +13,9 @@ crons = ["*/1 * * * *"]
 # Variabel non-rahasia. SESUAIKAN sebelum deploy produksi.
 # ------------------------------------------------------------
 [vars]
-# Origin frontend (GitHub Pages). Gunakan "*" hanya untuk pengembangan lokal.
-# Contoh: "https://username.github.io"
+# Origin frontend (GitHub Pages) — WAJIB eksplisit di produksi karena
+# sesi memakai cookie kredensial (Access-Control-Allow-Credentials).
+# Contoh: "https://username.github.io". Gunakan "*" hanya untuk uji lokal.
 ALLOWED_ORIGIN = "*"
 
 # Offset zona waktu pelaksanaan terhadap UTC (WITA Kutai Kartanegara = +8 jam).
@@ -26,10 +27,20 @@ PASSWORD_SALT_METHOD = "bf"
 PASSWORD_SALT_ROUNDS = "11"
 
 # ------------------------------------------------------------
+# Akun superadmin awal — di-seed OTOMATIS ke Neon oleh migrasi idempotent
+# (dijalankan pada request pertama & cron). Tidak perlu bootstrap manual.
+# Password awal wajib via secret:
+#   npx wrangler secret put SUPERADMIN_PASSWORD
+# Bila secret tidak di-set, dipakai default: "Admin@2026!Kukar".
+# Setelah Anda mengganti password dari panel Superadmin, set "false"
+# agar migrasi tidak menyinkronkan ulang password ke nilai awal:
+SUPERADMIN_USERNAME = "superadmin"
+SUPERADMIN_ENFORCE_CREDENTIALS = "true"
+
+# ------------------------------------------------------------
 # SECRETS — jangan ditulis di file ini. Set via CLI:
 #   npx wrangler secret put DATABASE_URL
-#   npx wrangler secret put BOOTSTRAP_SECRET
-# DATABASE_URL     : koneksi Neon (postgres://...neon.tech/...?sslmode=require)
-# BOOTSTRAP_SECRET : kunci satu kali untuk membuat superadmin pertama
-#                    lewat POST /api/setup/bootstrap
+#   npx wrangler secret put SUPERADMIN_PASSWORD
+# DATABASE_URL        : koneksi Neon (postgres://...neon.tech/...?sslmode=require)
+# SUPERADMIN_PASSWORD : password awal superadmin (seed otomatis ke Neon)
 # ------------------------------------------------------------

@@ -14,15 +14,15 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // backend/
 const FRONT = join(ROOT, '..', 'frontend');
 const PORT = 8787;
 
-const { call, worker, env } = await createTestEnv();
+const { call, worker, env, getJar } = await createTestEnv();
 
 // ---------------------- SEED DATA CONTOH ----------------------
 async function seed() {
-  const r0 = await call('POST', '/api/setup/bootstrap', {
-    body: { bootstrap_secret: env.BOOTSTRAP_SECRET, username: 'superadmin', password: 'Admin#2026x', full_name: 'Administrator CBT' },
-  });
-  if (r0.status !== 201 && r0.status !== 409) console.log('bootstrap:', r0.status, JSON.stringify(r0.body));
-  const ADMIN = (await call('POST', '/api/auth/login', { body: { username: 'superadmin', password: 'Admin#2026x' } })).body.data.token;
+  // Superadmin di-seed otomatis oleh migrasi (backend/src/migrate.js);
+  // cukup login dengan kredensial awal yang ditetapkan.
+  const login = await call('POST', '/api/auth/login', { body: { username: 'superadmin', password: 'Admin@2026!Kukar' } });
+  if (login.status !== 200) { console.log('login superadmin gagal:', login.status, JSON.stringify(login.body)); }
+  const ADMIN = getJar('cbt_session');
 
   const mkF = async (code, name, cat) => {
     const r = await call('POST', '/api/admin/formations', { token: ADMIN, body: { code, name, category: cat } });
@@ -67,7 +67,7 @@ async function seed() {
     target_mode: 'FORMATION', formation_id: DOKUM, status: 'AKTIF',
   } });
   console.log('jadwal contoh:', rS.status);
-  console.log('SEED SELESAI. Login contoh → superadmin / Admin#2026x ; peserta001 / Peserta#2026');
+  console.log('SEED SELESAI. Login contoh → superadmin / Admin@2026!Kukar ; peserta001 / Peserta#2026');
 }
 
 await seed();

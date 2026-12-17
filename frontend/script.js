@@ -4,14 +4,15 @@
 // ---------------------------------------------------------------------
 // CATATAN KONFIGURASI: sesuaikan API_BASE di bawah dengan URL Cloudflare
 // Worker Anda setelah deploy (lihat docs/INSTALLATION.md).
-// Token sesi hanya disimpan di sessionStorage sebagai kredensial sementara
-// — seluruh data aplikasi tersimpan di Neon PostgreSQL via backend API.
+// Sesi pengguna dikelola server dengan cookie HttpOnly+Secure+SameSite —
+// browser TIDAK menyimpan token/keadaan aplikasi apa pun: localStorage dan
+// sessionStorage sama sekali tidak dipakai. Seluruh data aplikasi tersimpan
+// di Neon PostgreSQL melalui backend API.
 // =====================================================================
 
 const API_BASE = 'http://localhost:8787'; // ← GANTI: https://test-cbt-api.<akun>.workers.dev
 
 const App = {
-  token: sessionStorage.getItem('cbt_token') || null,
   user: null,
   offset: 0,            // selisih jam server - jam perangkat (ms)
   online: navigator.onLine,
@@ -75,12 +76,12 @@ class ApiError extends Error {
 }
 
 async function api(method, path, body, opts = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (App.token) headers['Authorization'] = `Bearer ${App.token}`;
+  const headers = { 'Content-Type': 'application/json', 'X-CBT-Client': 'web' };
   let res;
   try {
     res = await fetch(API_BASE + path, {
       method, headers,
+      credentials: 'include', // cookie sesi HttpOnly dikelola server
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -98,11 +99,8 @@ async function api(method, path, body, opts = {}) {
   return json?.data !== undefined ? json.data : json;
 }
 
-function saveToken(t) { App.token = t; sessionStorage.setItem('cbt_token', t); }
 function clearSession() {
-  App.token = null; App.user = null;
-  sessionStorage.removeItem('cbt_token');
-  sessionStorage.removeItem('cbt_outbox');
+  App.user = null;
 }
 
 // ---------------------------------------------------------------------
@@ -314,14 +312,13 @@ async function boot() {
     $('#splash').remove();
     $('#app').hidden = false;
     await clockSync();
-    if (App.token) {
-      try {
-        const me = await api('GET', '/api/auth/me');
-        App.user = me.user;
-        route();
-        return;
-      } catch { clearSession(); }
-    }
+    // Sesi dicek ke server via cookie HttpOnly (tidak ada state di browser).
+    try {
+      const me = await api('GET', '/api/auth/me', undefined, { allow401: true });
+      App.user = me.user;
+      route();
+      return;
+    } catch { clearSession(); }
     location.hash = '#/login';
     route();
   }, 3000);
@@ -347,7 +344,7 @@ function route() {
     if (App.user) { location.hash = App.user.role === 'SUPERADMIN' ? '#/admin/dashboard' : '#/peserta'; return; }
     viewLogin(app); return;
   }
-  if (!App.user || !App.token) { location.hash = '#/login'; return; }
+  if (!App.user) { location.hash = '#/login'; return; }
 
   if (hash.startsWith('#/admin/')) {
     if (App.user.role !== 'SUPERADMIN') { app.append(deniedView()); return; }
@@ -396,8 +393,8 @@ function viewLogin(app) {
       submitBtn.innerHTML = '<span class="spinner"></span> Memproses…';
       try {
         await clockSync();
+        // Cookie sesi HttpOnly di-set oleh server; tidak ada token di JS.
         const d = await api('POST', '/api/auth/login', { username: userInput.value.trim(), password: passInput.value });
-        saveToken(d.token);
         App.user = d.user;
         toast('Login berhasil', `Selamat datang, ${d.user.full_name || d.user.username}`, 'ok');
         location.hash = d.user.role === 'SUPERADMIN' ? '#/admin/dashboard' : '#/peserta';
@@ -697,15 +694,36 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-function outboxLoad(examId) {
-  try {
-    const o = JSON.parse(sessionStorage.getItem('cbt_outbox') || 'null');
-    return o && o.examId === examId ? o.items : {};
-  } catch { return {}; }
+// Outbox jawaban tertunda HANYA di memori (bukan storage browser). Setiap
+// jawaban sudah dikirim ke server seketika; outbox memegang jawaban yang
+// belum sempat terkirim saat koneksi terputus, dan dicoba kirim ulang
+// otomatis tiap 4 detik serta saat halaman ditutup (fetch keepalive).
+function outboxLoad() {
+  return {};
 }
-function outboxSave(examId, items) {
-  sessionStorage.setItem('cbt_outbox', JSON.stringify({ examId, items }));
-}
+function outboxSave() { /* memori saja — sumber kebenaran tetap server */ }
+
+// Upaya terakhir mengirim jawaban tertunda saat halaman ditutup/refresh.
+window.addEventListener('pagehide', () => {
+  const E = App.exam;
+  if (!E) return;
+  for (const [qid, it] of Object.entries(E.outbox)) {
+    try {
+      fetch(API_BASE + '/api/participant/exam/answer', {
+        method: 'PUT',
+        credentials: 'include',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', 'X-CBT-Client': 'web' },
+        body: JSON.stringify({
+          exam_question_id: qid,
+          selected_label: it.label,
+          is_marked: !!it.marked,
+          is_confirmed: !!it.confirmed,
+        }),
+      }).catch(() => {});
+    } catch { /* best-effort */ }
+  }
+});
 
 async function viewExam(app) {
   let d;
@@ -1029,7 +1047,6 @@ function examEnded(msg) {
   if (!E || E.finishing) return;
   E.finishing = true;
   clearIntervals();
-  sessionStorage.removeItem('cbt_outbox');
   App.exam = null;
   toast('Ujian diakhiri', msg, 'warn', 6000);
   location.hash = '#/hasil';
@@ -1076,7 +1093,6 @@ async function doFinish(auto) {
     await flushOutbox();
     const d = await api('POST', '/api/participant/exam/finish');
     clearIntervals();
-    sessionStorage.removeItem('cbt_outbox');
     App.exam = null;
     toast('Ujian selesai', d.status === 'WAKTU_HABIS' ? 'Waktu habis — jawaban yang terkirim tetap diproses.' : 'Jawaban Anda telah dikunci.', 'ok');
     location.hash = '#/hasil';
@@ -1084,7 +1100,6 @@ async function doFinish(auto) {
     E.finishing = false;
     if (e.code === 'EXAM_NOT_ONGOING' || e.status === 409) {
       clearIntervals();
-      sessionStorage.removeItem('cbt_outbox');
       App.exam = null;
       location.hash = '#/hasil';
     } else {
@@ -1293,7 +1308,7 @@ async function pageDashboard(root) {
 }
 async function backupBtn() {
   try {
-    const res = await fetch(API_BASE + '/api/admin/backup', { headers: { Authorization: `Bearer ${App.token}` } });
+    const res = await fetch(API_BASE + '/api/admin/backup', { credentials: 'include' });
     downloadBlob(`backup-testcbt-${new Date().toISOString().slice(0, 10)}.json`, await res.blob());
     toast('Backup diunduh', 'Data JSON seluruh tabel utama.', 'ok');
   } catch (e) { toast('Backup gagal', e.message, 'err'); }
@@ -1371,7 +1386,7 @@ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTi
 
 async function pesertaExport() {
   try {
-    const res = await fetch(API_BASE + '/api/admin/participants/export', { headers: { Authorization: `Bearer ${App.token}` } });
+    const res = await fetch(API_BASE + '/api/admin/participants/export', { credentials: 'include' });
     downloadBlob('data-peserta-testcbt.csv', await res.blob());
   } catch (e) { toast('Gagal export', e.message, 'err'); }
 }
@@ -2370,7 +2385,7 @@ async function pageHasil(root) {
 
 async function hasilExport() {
   try {
-    const res = await fetch(API_BASE + '/api/admin/results/export', { headers: { Authorization: `Bearer ${App.token}` } });
+    const res = await fetch(API_BASE + '/api/admin/results/export', { credentials: 'include' });
     downloadBlob('rekap-hasil-testcbt.csv', await res.blob());
   } catch (e) { toast('Gagal export', e.message, 'err'); }
 }

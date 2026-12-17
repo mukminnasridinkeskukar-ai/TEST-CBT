@@ -7,6 +7,7 @@
 // =====================================================================
 import { corsHeaders, HttpError, json, clientIp, userAgent, rateLimit } from './util.js';
 import { authenticate, requireRole } from './auth.js';
+import { ensureMigrated } from './migrate.js';
 import { login, logout, me, serverTime, bootstrap } from './routes-auth.js';
 import {
   participantMe, examStart, examGet, examAnswer, examHeartbeat, examFinish, participantResult,
@@ -143,12 +144,33 @@ async function handle(request, env, ctx) {
   }
 
   try {
+    // Migrasi/inisialisasi otomatis & idempotent (skema + seed superadmin).
+    // Fast path: satu probe ringan; setelah sukses hanya memo isolate.
+    await ensureMigrated(env, ctx);
+
+    const mutative = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+    if (mutative) {
+      // Proteksi CSRF: seluruh request mutasi wajib membawa header kustom
+      // (tidak dapat dikirim oleh form lintas situs tanpa preflight).
+      if (!request.headers.get('X-CBT-Client')) {
+        throw new HttpError(403, 'CSRF_REQUIRED', 'Permintaan tidak valid (header klien wajib).');
+      }
+      // Validasi Origin bila dikonfigurasi eksplisit (proteksi tambahan).
+      const origin = request.headers.get('Origin') || '';
+      const list = String(env.ALLOWED_ORIGIN || '*').split(',').map((s) => s.trim()).filter(Boolean);
+      if (origin && list[0] !== '*' && !list.includes(origin)) {
+        throw new HttpError(403, 'ORIGIN_FORBIDDEN', 'Origin tidak diizinkan.');
+      }
+    }
+
     const match = matchRoute(request.method, url.pathname);
     if (!match) {
       return json({ ok: false, error: 'NOT_FOUND', message: 'Endpoint tidak ditemukan.' }, 404, cors);
     }
     if (!match.opts.public) {
-      rateLimit(`ip:${clientIp(request)}`, 300, 60 * 1000);
+      // Batas per IP longgar untuk mengakomodasi banyak peserta di balik satu
+      // NAT (autosave tiap klik); proteksi ketat tetap pada login & per aksi.
+      rateLimit(`ip:${clientIp(request)}`, 1500, 60 * 1000);
     }
 
     const c = {
@@ -182,8 +204,9 @@ export default {
     return handle(request, env, ctx || { waitUntil: () => {} });
   },
 
-  // Cron per menit: finalisasi otomatis ujian yang waktunya habis
+  // Cron per menit: migrasi (jika ada versi baru) + finalisasi otomatis ujian habis
   async scheduled(event, env, ctx) {
+    try { await ensureMigrated(env, ctx); } catch (e) { console.error('MIGRATE_CRON_FAIL', e.message); }
     const { autoFinalizeExpired } = await import('./exam-engine.js');
     const done = await autoFinalizeExpired(env, ctx, 50);
     if (done.length) console.log('AUTO_FINALIZE', JSON.stringify(done));

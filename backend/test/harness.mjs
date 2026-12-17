@@ -5,26 +5,26 @@
 // (PGlite/WASM). Kode API yang diuji 100% identik dengan produksi;
 // hanya fungsi crypt/gen_salt pgcrypto diganti stub deterministik karena
 // build pgcrypto PGlite tidak memuat bcrypt. Produksi Neon tetap bcrypt.
+// Database dimulai KOSONG — pembuatan tabel & seed superadmin dilakukan
+// oleh migrate.js (jalur migrasi produksi yang persis sama).
 // =====================================================================
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { _setDriverFactory } from '../src/db.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // backend/
-export const SCHEMA_PATH = join(ROOT, '..', 'database', 'schema.sql');
 
 export async function createTestEnv() {
   const db = new PGlite({ extensions: { pgcrypto } });
   await db.waitReady;
 
-  // --- Rebuild schema ---
+  // --- Database kosong; ekstensi pgcrypto + stub hash (hanya lingkungan uji).
+  // CREATE EXTENSION dijalankan dahulu agar statement ekstensi pada migrasi
+  // menjadi no-op dan tidak bentrok dengan stub.
   await db.exec('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
-  await db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
-
-  // --- Stub hash (HANYA untuk lingkungan uji) ---
+  await db.exec('CREATE EXTENSION IF NOT EXISTS pgcrypto;');
   await db.exec(`
     CREATE OR REPLACE FUNCTION _stub_salt() RETURNS text LANGUAGE sql AS $$
       SELECT 'ts$' || substr(md5(random()::text || clock_timestamp()::text), 1, 24)
@@ -80,25 +80,43 @@ export async function createTestEnv() {
     BOOTSTRAP_SECRET: 'rahasia-bootstrap-uji-2026',
   };
 
-  const call = async (method, path, { token, body } = {}) => {
-    const headers = { 'Content-Type': 'application/json' };
+  // Cookie jar sederhana untuk menguji sesi berbasis cookie HttpOnly
+  const cookieJar = new Map();
+
+  const call = async (method, path, { token, body, useCookie = false, clearJar = false } = {}) => {
+    if (clearJar) cookieJar.clear();
+    const headers = { 'Content-Type': 'application/json', 'X-CBT-Client': 'e2e-test' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
+    else if (useCookie && cookieJar.size) {
+      headers['Cookie'] = [...cookieJar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+    }
     const req = new Request(`https://api.testcbt.local${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const res = await worker.fetch(req, env, ctx);
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      for (const part of setCookie.split(/,(?=[^;]+?=)/)) {
+        const [pair] = part.split(';');
+        const idx = pair.indexOf('=');
+        const name = pair.slice(0, idx).trim();
+        const value = pair.slice(idx + 1).trim();
+        if (value === '') cookieJar.delete(name);
+        else cookieJar.set(name, value);
+      }
+    }
     let json = null;
     try { json = await res.json(); } catch { /* non-JSON */ }
     await ctx.drain();
-    return { status: res.status, body: json, headers: res.headers };
+    return { status: res.status, body: json, headers: res.headers, setCookie };
   };
 
   // Akses DB langsung untuk asersi
   const dbq = (text, params = []) => enqueue(() => run(text, params));
 
-  return { call, dbq, ctx, env, worker };
+  return { call, dbq, ctx, env, worker, getJar: (n) => cookieJar.get(n) || null, clearJar: () => cookieJar.clear() };
 }
 
 /** Waktu lokal WITA (YYYY-MM-DDTHH:mm) untuk input jadwal. */

@@ -3,13 +3,36 @@
 -- Seleksi Tenaga Medis dan Tenaga Kesehatan
 -- Pemerintah Kabupaten Kutai Kartanegara
 -- ---------------------------------------------------------------------
--- Skema database: Neon PostgreSQL
+-- Skema database: Neon PostgreSQL — IDEMPOTEN (aman dijalankan berulang;
+-- dipakai juga oleh migrasi otomatis backend/src/migrate.js).
 -- Semua waktu disimpan sebagai timestamptz (UTC) berbasis waktu server.
 -- Zona pelaksanaan: WITA (Asia/Makassar, UTC+8) — konversi hanya di UI/API.
 -- Password di-hash dengan bcrypt melalui pgcrypto (crypt + gen_salt('bf')).
 -- =====================================================================
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- Ekstensi pgcrypto untuk bcrypt (crypt/gen_salt). Dibungkus guard:
+-- bila crypt() sudah tersedia atau pembuatan gagal, migrasi tetap lanjut
+-- dan divalidasi pada langkah akhir (meminta crypt tersedia).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE p.proname = 'crypt' AND n.nspname = current_schema()
+  ) THEN
+    BEGIN
+      CREATE EXTENSION IF NOT EXISTS pgcrypto;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE NOTICE 'CREATE EXTENSION pgcrypto gagal: %', SQLERRM;
+    END;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE p.proname = 'crypt' AND n.nspname = current_schema()
+  ) THEN
+    RAISE EXCEPTION 'pgcrypto/crypt() tidak tersedia — hash password bcrypt tidak dapat dilakukan';
+  END IF;
+END
+$$;
 
 -- ---------------------------------------------------------------------
 -- Fungsi utilitas updated_at otomatis
@@ -24,7 +47,7 @@ END $$;
 -- ---------------------------------------------------------------------
 -- 1. roles  — peran sistem (SUPERADMIN / PESERTA)
 -- ---------------------------------------------------------------------
-CREATE TABLE roles (
+CREATE TABLE IF NOT EXISTS roles (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name        varchar(30)  NOT NULL UNIQUE,
   description varchar(200),
@@ -40,7 +63,7 @@ ON CONFLICT (name) DO NOTHING;
 -- ---------------------------------------------------------------------
 -- 2. users  — akun login (superadmin & peserta), soft delete
 -- ---------------------------------------------------------------------
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   username      varchar(64)  NOT NULL,
   password_hash text         NOT NULL,               -- bcrypt: crypt(pw, gen_salt('bf', rounds))
@@ -53,13 +76,13 @@ CREATE TABLE users (
   updated_at    timestamptz  NOT NULL DEFAULT now(),
   deleted_at    timestamptz
 );
-CREATE UNIQUE INDEX users_username_uidx ON users (lower(username)) WHERE deleted_at IS NULL;
-CREATE INDEX users_role_idx ON users (role_id);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_uidx ON users (lower(username)) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS users_role_idx ON users (role_id);
 
 -- ---------------------------------------------------------------------
 -- 3. formations  — master formasi (tenaga medis & tenaga kesehatan)
 -- ---------------------------------------------------------------------
-CREATE TABLE formations (
+CREATE TABLE IF NOT EXISTS formations (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   code        varchar(30)  NOT NULL UNIQUE,
   name        varchar(150) NOT NULL,
@@ -71,12 +94,12 @@ CREATE TABLE formations (
   updated_at  timestamptz  NOT NULL DEFAULT now(),
   deleted_at  timestamptz
 );
-CREATE INDEX formations_active_idx ON formations (is_active) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS formations_active_idx ON formations (is_active) WHERE deleted_at IS NULL;
 
 -- ---------------------------------------------------------------------
 -- 4. participants  — biodata peserta (1 : 1 dengan users role PESERTA)
 -- ---------------------------------------------------------------------
-CREATE TABLE participants (
+CREATE TABLE IF NOT EXISTS participants (
   id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id            uuid         NOT NULL UNIQUE REFERENCES users(id),
   participant_code   varchar(40)  NOT NULL UNIQUE,    -- nomor registrasi peserta
@@ -97,14 +120,14 @@ CREATE TABLE participants (
   updated_at         timestamptz  NOT NULL DEFAULT now(),
   deleted_at         timestamptz
 );
-CREATE INDEX participants_formation_idx ON participants (formation_id) WHERE deleted_at IS NULL;
-CREATE INDEX participants_name_idx ON participants (lower(full_name)) WHERE deleted_at IS NULL;
-CREATE INDEX participants_status_idx ON participants (status) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS participants_formation_idx ON participants (formation_id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS participants_name_idx ON participants (lower(full_name)) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS participants_status_idx ON participants (status) WHERE deleted_at IS NULL;
 
 -- ---------------------------------------------------------------------
 -- 5. question_categories  — kategori soal (Umum global / Khusus per formasi)
 -- ---------------------------------------------------------------------
-CREATE TABLE question_categories (
+CREATE TABLE IF NOT EXISTS question_categories (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name         varchar(150) NOT NULL,
   type         varchar(10)  NOT NULL CHECK (type IN ('UMUM', 'KHUSUS')),
@@ -116,9 +139,9 @@ CREATE TABLE question_categories (
   deleted_at   timestamptz,
   CONSTRAINT qcat_khusus_needs_formation CHECK (type = 'UMUM' OR formation_id IS NOT NULL)
 );
-CREATE UNIQUE INDEX qcat_formation_uidx ON question_categories (formation_id)
+CREATE UNIQUE INDEX IF NOT EXISTS qcat_formation_uidx ON question_categories (formation_id)
   WHERE type = 'KHUSUS' AND deleted_at IS NULL;
-CREATE UNIQUE INDEX qcat_umum_uidx ON question_categories (type)
+CREATE UNIQUE INDEX IF NOT EXISTS qcat_umum_uidx ON question_categories (type)
   WHERE type = 'UMUM' AND deleted_at IS NULL;
 
 INSERT INTO question_categories (name, type, description)
@@ -128,7 +151,7 @@ ON CONFLICT DO NOTHING;
 -- ---------------------------------------------------------------------
 -- 6. questions  — bank soal (soft delete, kunci jawaban tidak pernah ke peserta)
 -- ---------------------------------------------------------------------
-CREATE TABLE questions (
+CREATE TABLE IF NOT EXISTS questions (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   category_id    uuid         NOT NULL REFERENCES question_categories(id),
   type           varchar(10)  NOT NULL CHECK (type IN ('UMUM', 'KHUSUS')),
@@ -146,13 +169,13 @@ CREATE TABLE questions (
   deleted_at     timestamptz,
   CONSTRAINT q_khusus_needs_formation CHECK (type = 'UMUM' OR formation_id IS NOT NULL)
 );
-CREATE INDEX questions_bank_idx ON questions (type, formation_id, is_active) WHERE deleted_at IS NULL;
-CREATE INDEX questions_category_idx ON questions (category_id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS questions_bank_idx ON questions (type, formation_id, is_active) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS questions_category_idx ON questions (category_id) WHERE deleted_at IS NULL;
 
 -- ---------------------------------------------------------------------
 -- 7. question_options  — pilihan jawaban A–E
 -- ---------------------------------------------------------------------
-CREATE TABLE question_options (
+CREATE TABLE IF NOT EXISTS question_options (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   question_id  uuid NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
   label        varchar(1) NOT NULL CHECK (label IN ('A','B','C','D','E')),
@@ -163,12 +186,12 @@ CREATE TABLE question_options (
   updated_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (question_id, label)
 );
-CREATE INDEX question_options_q_idx ON question_options (question_id);
+CREATE INDEX IF NOT EXISTS question_options_q_idx ON question_options (question_id);
 
 -- ---------------------------------------------------------------------
 -- 8. exam_settings  — pengaturan global sistem (key-value jsonb)
 -- ---------------------------------------------------------------------
-CREATE TABLE exam_settings (
+CREATE TABLE IF NOT EXISTS exam_settings (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   setting_key   varchar(60) NOT NULL UNIQUE,
   setting_value jsonb       NOT NULL,
@@ -194,7 +217,7 @@ ON CONFLICT (setting_key) DO NOTHING;
 -- ---------------------------------------------------------------------
 -- 9. exam_schedules  — jadwal CBT (kolektif per formasi atau individual)
 -- ---------------------------------------------------------------------
-CREATE TABLE exam_schedules (
+CREATE TABLE IF NOT EXISTS exam_schedules (
   id                          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   title                       varchar(200) NOT NULL,
   description                 text,                       -- keterangan ujian
@@ -217,25 +240,25 @@ CREATE TABLE exam_schedules (
   deleted_at                  timestamptz,
   CONSTRAINT sched_window CHECK (end_at > start_at)
 );
-CREATE INDEX schedules_status_idx ON exam_schedules (status) WHERE deleted_at IS NULL;
-CREATE INDEX schedules_start_idx  ON exam_schedules (start_at);
+CREATE INDEX IF NOT EXISTS schedules_status_idx ON exam_schedules (status) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS schedules_start_idx  ON exam_schedules (start_at);
 
 -- ---------------------------------------------------------------------
 -- 10. schedule_participants  — penetapan peserta pada jadwal
 -- ---------------------------------------------------------------------
-CREATE TABLE schedule_participants (
+CREATE TABLE IF NOT EXISTS schedule_participants (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   schedule_id    uuid NOT NULL REFERENCES exam_schedules(id) ON DELETE CASCADE,
   participant_id uuid NOT NULL REFERENCES participants(id),
   created_at     timestamptz NOT NULL DEFAULT now(),
   UNIQUE (schedule_id, participant_id)
 );
-CREATE INDEX sched_participant_idx ON schedule_participants (participant_id);
+CREATE INDEX IF NOT EXISTS sched_participant_idx ON schedule_participants (participant_id);
 
 -- ---------------------------------------------------------------------
 -- 11. question_packages  — paket soal per peserta (20 umum + 100 khusus)
 -- ---------------------------------------------------------------------
-CREATE TABLE question_packages (
+CREATE TABLE IF NOT EXISTS question_packages (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_id  uuid        NOT NULL UNIQUE REFERENCES participants(id),
   formation_id    uuid        REFERENCES formations(id),
@@ -254,19 +277,19 @@ CREATE TABLE question_packages (
 -- ---------------------------------------------------------------------
 -- 12. package_questions  — daftar soal dalam paket
 -- ---------------------------------------------------------------------
-CREATE TABLE package_questions (
+CREATE TABLE IF NOT EXISTS package_questions (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   package_id  uuid NOT NULL REFERENCES question_packages(id) ON DELETE CASCADE,
   question_id uuid NOT NULL REFERENCES questions(id),
   sort_order  int  NOT NULL DEFAULT 0,
   UNIQUE (package_id, question_id)
 );
-CREATE INDEX package_questions_pkg_idx ON package_questions (package_id);
+CREATE INDEX IF NOT EXISTS package_questions_pkg_idx ON package_questions (package_id);
 
 -- ---------------------------------------------------------------------
 -- 13. participant_exams  — pelaksanaan ujian per peserta per jadwal
 -- ---------------------------------------------------------------------
-CREATE TABLE participant_exams (
+CREATE TABLE IF NOT EXISTS participant_exams (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_id  uuid NOT NULL REFERENCES participants(id),
   schedule_id     uuid NOT NULL REFERENCES exam_schedules(id),
@@ -281,14 +304,14 @@ CREATE TABLE participant_exams (
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (participant_id, schedule_id)
 );
-CREATE INDEX participant_exams_status_idx ON participant_exams (status);
-CREATE INDEX participant_exams_deadline_idx ON participant_exams (deadline_at)
+CREATE INDEX IF NOT EXISTS participant_exams_status_idx ON participant_exams (status);
+CREATE INDEX IF NOT EXISTS participant_exams_deadline_idx ON participant_exams (deadline_at)
   WHERE status = 'BERLANGSUNG';
 
 -- ---------------------------------------------------------------------
 -- 14. exam_sessions  — sesi koneksi peserta saat ujian (untuk monitoring)
 -- ---------------------------------------------------------------------
-CREATE TABLE exam_sessions (
+CREATE TABLE IF NOT EXISTS exam_sessions (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_exam_id uuid NOT NULL REFERENCES participant_exams(id) ON DELETE CASCADE,
   started_at          timestamptz NOT NULL DEFAULT now(),
@@ -298,13 +321,13 @@ CREATE TABLE exam_sessions (
   ip_address          varchar(60),
   user_agent          varchar(300)
 );
-CREATE INDEX exam_sessions_pexam_idx ON exam_sessions (participant_exam_id);
+CREATE INDEX IF NOT EXISTS exam_sessions_pexam_idx ON exam_sessions (participant_exam_id);
 
 -- ---------------------------------------------------------------------
 -- 15. participant_exam_questions  — SNAPSHOT soal permanen per peserta
 --     (teks, opsi teracak, kunci disimpan; kunci tidak pernah dikirim ke peserta)
 -- ---------------------------------------------------------------------
-CREATE TABLE participant_exam_questions (
+CREATE TABLE IF NOT EXISTS participant_exam_questions (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_exam_id uuid NOT NULL REFERENCES participant_exams(id) ON DELETE CASCADE,
   question_id     uuid        REFERENCES questions(id),    -- referensi audit (bukan FK ketat)
@@ -319,12 +342,12 @@ CREATE TABLE participant_exam_questions (
   UNIQUE (participant_exam_id, question_id),
   UNIQUE (participant_exam_id, no)
 );
-CREATE INDEX pexam_questions_exam_idx ON participant_exam_questions (participant_exam_id, no);
+CREATE INDEX IF NOT EXISTS pexam_questions_exam_idx ON participant_exam_questions (participant_exam_id, no);
 
 -- ---------------------------------------------------------------------
 -- 16. participant_answers  — jawaban peserta (autosave, dikunci setelah selesai)
 -- ---------------------------------------------------------------------
-CREATE TABLE participant_answers (
+CREATE TABLE IF NOT EXISTS participant_answers (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_exam_id uuid NOT NULL REFERENCES participant_exams(id) ON DELETE CASCADE,
   exam_question_id    uuid NOT NULL REFERENCES participant_exam_questions(id) ON DELETE CASCADE,
@@ -335,12 +358,12 @@ CREATE TABLE participant_answers (
   updated_at          timestamptz NOT NULL DEFAULT now(),
   UNIQUE (participant_exam_id, exam_question_id)
 );
-CREATE INDEX participant_answers_exam_idx ON participant_answers (participant_exam_id);
+CREATE INDEX IF NOT EXISTS participant_answers_exam_idx ON participant_answers (participant_exam_id);
 
 -- ---------------------------------------------------------------------
 -- 17. exam_results  — hasil penilaian otomatis
 -- ---------------------------------------------------------------------
-CREATE TABLE exam_results (
+CREATE TABLE IF NOT EXISTS exam_results (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_exam_id uuid NOT NULL UNIQUE REFERENCES participant_exams(id) ON DELETE CASCADE,
   total_questions     int NOT NULL,
@@ -359,9 +382,10 @@ CREATE TABLE exam_results (
 );
 
 -- ---------------------------------------------------------------------
--- 18. sessions  — sesi login (token acak; hanya SHA-256 hash yang disimpan)
+-- 18. sessions  — sesi login (token acak; hanya SHA-256 hash yang disimpan;
+--     dikirim ke browser sebagai cookie HttpOnly+Secure+SameSite=None)
 -- ---------------------------------------------------------------------
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id      uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash   varchar(64) NOT NULL UNIQUE,
@@ -372,13 +396,13 @@ CREATE TABLE sessions (
   created_at   timestamptz NOT NULL DEFAULT now(),
   revoked_at   timestamptz
 );
-CREATE INDEX sessions_user_idx ON sessions (user_id);
-CREATE INDEX sessions_expiry_idx ON sessions (expires_at);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
 
 -- ---------------------------------------------------------------------
 -- 19. audit_logs  — jejak audit seluruh aktivitas penting
 -- ---------------------------------------------------------------------
-CREATE TABLE audit_logs (
+CREATE TABLE IF NOT EXISTS audit_logs (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id        uuid REFERENCES users(id) ON DELETE SET NULL,
   participant_id uuid REFERENCES participants(id) ON DELETE SET NULL,
@@ -390,12 +414,12 @@ CREATE TABLE audit_logs (
   user_agent     varchar(300),
   created_at     timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX audit_logs_created_idx ON audit_logs (created_at DESC);
-CREATE INDEX audit_logs_action_idx  ON audit_logs (action);
-CREATE INDEX audit_logs_user_idx    ON audit_logs (user_id);
+CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_logs_action_idx  ON audit_logs (action);
+CREATE INDEX IF NOT EXISTS audit_logs_user_idx    ON audit_logs (user_id);
 
 -- ---------------------------------------------------------------------
--- Pemasangan trigger updated_at untuk semua tabel utama
+-- Pemasangan trigger updated_at untuk semua tabel utama (idempotent)
 -- ---------------------------------------------------------------------
 DO $$
 DECLARE t text;
@@ -405,7 +429,11 @@ BEGIN
     'question_options','exam_settings','exam_schedules','question_packages',
     'participant_exams','exam_results'
   ] LOOP
-    EXECUTE format('CREATE OR REPLACE TRIGGER trg_%s_updated_at BEFORE UPDATE ON %I
-                    FOR EACH ROW EXECUTE FUNCTION set_updated_at();', t, t);
+    IF EXISTS (SELECT 1 FROM information_schema.tables
+               WHERE table_schema = 'public' AND table_name = t) THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS trg_%s_updated_at ON %I', t, t);
+      EXECUTE format('CREATE TRIGGER trg_%s_updated_at BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION set_updated_at();', t, t);
+    END IF;
   END LOOP;
-END $$;
+END
+$$;

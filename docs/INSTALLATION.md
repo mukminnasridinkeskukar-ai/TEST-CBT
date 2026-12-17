@@ -1,47 +1,45 @@
 # INSTALLATION — Panduan Instalasi TEST-CBT
 
-Platform TEST-CBT terdiri dari tiga bagian yang di-deploy terpisah:
+Platform TEST-CBT terdiri dari tiga bagian yang dideploy dari **satu repositori GitHub yang sama**:
 
-| Bagian | Teknologi | Tempat |
+| Bagian | Teknologi | Hosting (tetap, tidak berubah) |
 |---|---|---|
-| Database | PostgreSQL (serverless) | **Neon** (neon.tech) |
-| Backend API | Cloudflare Worker | **Cloudflare Workers** |
-| Frontend | HTML/CSS/JS statis | **GitHub Pages** (atau hosting statis lain) |
+| Database | PostgreSQL (serverless) | **Neon** (neon.tech) — satu-satunya database |
+| Backend API | Cloudflare Worker | **Cloudflare Workers** (deploy dari repo yang sama) |
+| Frontend | HTML/CSS/JS statis | **GitHub Pages** (repo yang sama) |
 
 ```
 [Browser Peserta/Admin]
-        │  HTTPS
+        │  HTTPS + cookie sesi HttpOnly (credentials: include)
         ▼
-[GitHub Pages: index.html + style.css + script.js]
+[GitHub Pages: index.html + style.css + script.js]   ← tanpa localStorage/sessionStorage
         │  fetch() ke API_BASE
         ▼
-[Cloudflare Worker: backend/src/*]  ← kredensial hanya di sini (env vars)
+[Cloudflare Worker: backend/src/*]  ← kredensial hanya di environment variables
         │  @neondatabase/serverless
         ▼
-[Neon PostgreSQL: database/schema.sql]
+[Neon PostgreSQL]  ← migrasi otomatis + seed superadmin saat request pertama
 ```
 
 ---
 
-## 1. Database — Neon PostgreSQL
+## 1. Database — Neon PostgreSQL (satu-satunya database)
 
 1. Buat akun di https://neon.tech → **Create Project** (region terdekat, mis. Singapore).
-2. Buka **SQL Editor**, salin seluruh isi `database/schema.sql`, lalu **Run**.
-   - Skema membuat 19 tabel + seed peran, kategori soal umum, dan 10 pengaturan sistem.
+2. **Tidak perlu menjalankan schema.sql manual** — migrasi otomatis backend akan membuat seluruh tabel, indeks, seed, dan akun superadmin saat request pertama (atau jalankan `database/schema.sql` di SQL Editor bila ingin menyiapkan manual; skema bersifat idempotent).
 3. Verifikasi pgcrypto (dipakai untuk hash password bcrypt):
    ```sql
    SELECT crypt('tes', gen_salt('bf', 11));
    ```
-   Jika error, buka Support Neon — pgcrypto adalah ekstensi resmi Neon dan aktif secara default di project baru.
-4. Catat **Connection String** (Dashboard → Connection Details), format:
+4. Catat **Connection String** (Dashboard → Connection Details):
    ```
    postgresql://USER:PASSWORD@ep-xxxx-xxxx.region.aws.neon.tech/neondb?sslmode=require
    ```
-   String inilah `DATABASE_URL`. **Jangan pernah** menaruhnya di frontend.
+   String inilah `DATABASE_URL`. **Jangan pernah** menaruhnya di frontend atau repository publik.
 
 ## 2. Backend — Cloudflare Workers
 
-Prasyarat: akun Cloudflare gratis + Node.js ≥ 18 di komputer Anda.
+Prasyarat: akun Cloudflare gratis + Node.js ≥ 18.
 
 ```bash
 cd backend
@@ -54,18 +52,19 @@ Set secrets (kredensial tidak pernah ditulis di file):
 ```bash
 npx wrangler secret put DATABASE_URL
 # tempel connection string Neon, tekan Enter
-npx wrangler secret put BOOTSTRAP_SECRET
-# buat string rahasia sendiri, mis. "bootstrap-kukar-<acak>" — dipakai sekali di langkah 3
+npx wrangler secret put SUPERADMIN_PASSWORD
+# isi: Admin@2026!Kukar   (password awal akun superadmin)
 ```
 
-Sesuaikan variabel di `backend/wrangler.toml`:
+Variabel di `backend/wrangler.toml` (lihat komentar di file):
 
-| Variabel | Nilai |
+| Variabel | Nilai & arti |
 |---|---|
-| `ALLOWED_ORIGIN` | Origin GitHub Pages Anda, contoh `https://username.github.io` (boleh daftar dipisah koma). Gunakan `*` hanya saat uji lokal. |
-| `TZ_OFFSET_MINUTES` | `480` (WITA Kutai Kartanegara, UTC+8) — jangan diubah. |
-| `PASSWORD_SALT_METHOD` | `bf` (bcrypt pgcrypto) — jangan diubah. |
-| `PASSWORD_SALT_ROUNDS` | `11` (10–12 disarankan). |
+| `ALLOWED_ORIGIN` | **Wajib eksplisit di produksi** (sesi memakai cookie kredensial, tidak boleh `*`): contoh `https://username.github.io` (boleh daftar dipisah koma). |
+| `TZ_OFFSET_MINUTES` | `480` (WITA Kutai Kartanegara) — jangan diubah. |
+| `PASSWORD_SALT_METHOD` / `ROUNDS` | `bf` / `11` (bcrypt pgcrypto) — jangan diubah. |
+| `SUPERADMIN_USERNAME` | `superadmin` (username awal). |
+| `SUPERADMIN_ENFORCE_CREDENTIALS` | `true` (default): migrasi menjamin akun `superadmin` dapat login dengan password awal. **Setelah Anda mengganti password dari panel**, set `"false"` agar migrasi tidak menyinkronkan ulang. |
 
 Deploy:
 
@@ -73,70 +72,93 @@ Deploy:
 npx wrangler deploy
 ```
 
-Worker aktif di `https://test-cbt-api.<subdomain>.workers.dev` (lihat output). Cron internal sudah terdaftar (`*/1 * * * *`) untuk finalisasi otomatis ujian yang waktunya habis.
+Saat request pertama masuk (dan tiap siklus cron), backend menjalankan **migrasi otomatis & idempotent**:
 
-### 3. Buat Superadmin Pertama (sekali saja)
+- Membuat 19 tabel aplikasi + indeks bila belum ada (`CREATE ... IF NOT EXISTS`) — data yang sudah ada **tidak pernah dihapus/ditimpa**.
+- Seed peran, kategori soal umum, dan 10 pengaturan sistem (`ON CONFLICT DO NOTHING`).
+- Memastikan akun **`superadmin`** tersedia, aktif, ber-role SUPERADMIN, dengan password **bcrypt** (bukan plaintext) dari secret `SUPERADMIN_PASSWORD` (default `Admin@2026!Kukar`); tanpa duplikat; tanpa verifikasi email; tanpa persetujuan admin lain.
+- Semua tercatat di audit log (`DB_MIGRATE`, `SUPERADMIN_ENSURE`). Advisory lock mencegah migrasi serentak antar-isolate.
+
+Worker aktif di `https://test-cbt-api.<subdomain>.workers.dev` (lihat output deploy). Cron `*/1 * * * *` juga menjalankan migrasi (bila ada versi baru) dan finalisasi otomatis ujian yang waktunya habis.
+
+### 3. Verifikasi Akun Superadmin di Neon
+
+Setelah deploy, pastikan seeding berjalan (cukup sekali):
 
 ```bash
-curl -X POST https://test-cbt-api.<subdomain>.workers.dev/api/setup/bootstrap \
-  -H "Content-Type: application/json" \
-  -d '{"bootstrap_secret":"<BOOTSTRAP_SECRET Anda>","username":"superadmin","password":"PasswordKuat#2026","full_name":"Administrator CBT"}'
+curl -s -X POST "https://test-cbt-api.<subdomain>.workers.dev/api/auth/login" \
+  -H "Content-Type: application/json" -H "X-CBT-Client: curl" \
+  -d '{"username":"superadmin","password":"Admin@2026!Kukar"}' -i | grep -E "HTTP|set-cookie"
 ```
 
-Endpoint ini otomatis **nonaktif** setelah superadmin pertama ada. Ganti password via menu Akun Superadmin bila perlu.
+Hasil yang benar: `HTTP/2 200` + header `set-cookie: cbt_session=…; HttpOnly; Secure; SameSite=None`.
 
-## 3. Frontend — GitHub Pages
+Cek langsung di Neon SQL Editor:
 
-1. Buat repository GitHub, unggah isi folder `frontend/` (3 file: `index.html`, `style.css`, `script.js`).
-2. **Penting:** edit `script.js` baris paling atas:
+```sql
+SELECT u.username, r.name AS role, u.is_active, u.deleted_at,
+       left(u.password_hash, 7) AS hash_prefix      -- harus diawali '$2' (bcrypt)
+FROM users u JOIN roles r ON r.id = u.role_id
+WHERE lower(u.username) = 'superadmin';
+```
+
+> **Rekomendasi keamanan:** setelah login pertama, ganti password melalui menu *Akun Superadmin → Reset PW*, lalu set `SUPERADMIN_ENFORCE_CREDENTIALS = "false"` di `wrangler.toml` dan deploy ulang agar password baru Anda tidak di-reset otomatis oleh migrasi.
+
+Endpoint `POST /api/setup/bootstrap` (dengan `BOOTSTRAP_SECRET`) tetap tersedia sebagai alat operasional, namun **tidak lagi diperlukan** karena seeding otomatis; endpoint menolak membuat duplikat (409).
+
+## 4. Frontend — GitHub Pages (hosting tetap)
+
+1. Repository GitHub yang sama: unggah/perbarui isi folder `frontend/` (3 file).
+2. **Penting:** `script.js` baris atas:
    ```js
    const API_BASE = 'https://test-cbt-api.<subdomain>.workers.dev';
    ```
-3. GitHub → Settings → Pages → Source: branch `main`, folder `/ (root)` → Save.
-4. Buka `https://username.github.io/<repo>/` → muncul splash 3 detik → halaman login.
-5. Kembali ke `wrangler.toml`, set `ALLOWED_ORIGIN` = `https://username.github.io`, jalankan `npx wrangler deploy` lagi (agar CORS tepat).
+3. GitHub → Settings → Pages → branch `main`, folder `/ (root)` → Save. URL aplikasi **tidak berubah**.
+4. Pastikan `ALLOWED_ORIGIN` di Worker = origin GitHub Pages persis (untuk cookie kredensial), lalu `npx wrangler deploy`.
 
-> Routing memakai hash (`#/login`, `#/admin/...`) sehingga **tidak perlu** konfigurasi rewrite khusus di GitHub Pages.
+Catatan penting migrasi ini:
 
-## 4. Uji Cepat Pasca-Instalasi
+- **localStorage & sessionStorage sepenuhnya tidak dipakai** — seluruh data tersimpan di Neon melalui backend.
+- Sesi login memakai **cookie HttpOnly+Secure+SameSite=None** yang di-set server (`cbt_session`, kedaluwarsa 12 jam, disimpan sebagai SHA-256 di tabel `sessions`); token tidak pernah berada di JavaScript.
+- Setiap request mutasi (POST/PUT/DELETE) wajib membawa header `X-CBT-Client` (dikirim otomatis oleh `script.js`) sebagai proteksi CSRF; API client manual (curl) juga harus menyertakannya.
 
-1. Login superadmin → Dashboard terisi angka & grafik.
-2. Buat 1 formasi → kategori soal khusus otomatis dibuat.
-3. Impor soal: 20+ soal UMUM dan 100+ soal khusus formasi tersebut (menu Bank Soal → Impor CSV, template di folder `templates/`).
-4. Tambah 1 peserta → Buat Paket Soal (ACAK) → Kunci.
-5. Buat Jadwal (status AKTIF, jam mulai beberapa menit dari sekarang) → login peserta → MULAI UJIAN.
+## 5. Uji Cepat Pasca-Instalasi
 
-## 5. Pengembangan & Pengujian Lokal
+1. Buka aplikasi → splash 3 detik → login `superadmin` dengan password awal → Dashboard terisi.
+2. Buat formasi → impor soal (20+ umum, 100+ khusus formasi) → buat peserta → buat paket (ACAK) → **Kunci** → buat jadwal AKTIF → login peserta → MULAI UJIAN.
+
+## 6. Pengembangan & Pengujian Lokal
 
 ```bash
 cd backend
 npm install
-npm test              # 134 pengujian E2E terhadap PostgreSQL lokal (PGlite/WASM)
+npm test              # 152 pengujian E2E (database kosong → migrasi otomatis → alur lengkap)
 node test/preview-server.mjs
-# buka http://localhost:8787 — frontend + API + data contoh (seed otomatis)
-# login contoh: superadmin / Admin#2026x — peserta001 / Peserta#2026
+# http://localhost:8787 — frontend + API + data contoh
+# login contoh: superadmin / Admin@2026!Kukar — peserta001 / Peserta#2026
 ```
 
-`test/preview-server.mjs` menjalankan **kode Worker produksi yang sama** di atas PostgreSQL lokal — cocok untuk demo/latihan tanpa menyentuh database produksi.
+`test/preview-server.mjs` menjalankan **kode Worker produksi yang sama** di atas PostgreSQL lokal (PGlite/WASM), dimulai dari database kosong sehingga jalur migrasi + seeding yang diuji identik dengan produksi.
 
-## 6. Pemecahan Masalah
+## 7. Pemecahan Masalah
 
 | Gejala | Penyebab & Solusi |
 |---|---|
-| `DATABASE_URL belum dikonfigurasi` | Secret belum di-set: `npx wrangler secret put DATABASE_URL`. |
-| Login gagal semua | pgcrypto tidak aktif di Neon — jalankan `CREATE EXTENSION IF NOT EXISTS pgcrypto;` lalu verifikasi `gen_salt('bf')`. |
-| Halaman login memuat tapi tombol login "Tidak dapat terhubung" | `API_BASE` di `script.js` salah / Worker belum di-deploy. |
-| CORS error di console browser | `ALLOWED_ORIGIN` di `wrangler.toml` tidak sama dengan origin GitHub Pages (termasuk protokol). |
-| Jam jadwal tergeser | Pastikan `TZ_OFFSET_MINUTES=480` dan input jadwal memakai jam WITA. |
-| `BANK_INSUFFICIENT` saat membuat paket | Bank soal umum < 20 aktif atau soal khusus formasi < 100 aktif — tambah/impor soal. |
-| Peserta "Paket soal belum ditetapkan" | Kunci paket di menu Paket Soal sebelum jadwal dimulai. |
-| Nilai tidak muncul ke peserta | Default `show_score_to_participant` = nonaktif. Aktifkan di Pengaturan Sistem atau override per jadwal. |
+| `DATABASE_URL belum dikonfigurasi` | `npx wrangler secret put DATABASE_URL`. |
+| Login gagal semua / `crypt() tidak tersedia` | pgcrypto tidak aktif di Neon — jalankan `CREATE EXTENSION IF NOT EXISTS pgcrypto;` di SQL Editor. |
+| Cookie tidak terkirim dari browser | `ALLOWED_ORIGIN` bukan origin GitHub Pages persis (cookie kredensial menolak `*`). |
+| `CSRF_REQUIRED` saat memakai curl | Tambahkan header `-H "X-CBT-Client: curl"` pada POST/PUT/DELETE. |
+| Password superadmin kembali ke nilai awal | `SUPERADMIN_ENFORCE_CREDENTIALS` masih `"true"` — ganti password lalu set `"false"` + deploy ulang. |
+| CORS error di console | Origin GitHub Pages tidak cocok dengan `ALLOWED_ORIGIN`. |
+| Jam jadwal tergeser | `TZ_OFFSET_MINUTES=480` dan input jadwal memakai jam WITA. |
+| `BANK_INSUFFICIENT` saat membuat paket | Bank umum < 20 aktif atau khusus formasi < 100 aktif. |
+| `Paket soal belum ditetapkan` | Kunci paket di menu Paket Soal sebelum jadwal dimulai. |
+| Nilai tidak muncul ke peserta | Aktifkan `show_score_to_participant` (global atau override jadwal). |
 
-## 7. Keamanan Operasional
+## 8. Keamanan Operasional
 
-- Semua kredensial berada di **Cloudflare secrets** — tidak pernah di frontend/git.
-- Password di-hash **bcrypt** di dalam PostgreSQL (pgcrypto); token sesi disimpan sebagai SHA-256 di tabel `sessions`, kedaluwarsa 12 jam.
-- Kunci jawaban **tidak pernah dikirim** ke browser peserta (terverifikasi oleh pengujian E2E).
-- Rate limiting login (10 percobaan/5 menit per IP+username) + batas permintaan per IP.
-- Seluruh aktivitas penting terekam di **Audit Log** (menu Audit Log).
-- Backup berkala: Dashboard → **Backup Data (JSON)**, dan gunakan fitur export CSV hasil/peserta.
+- Kredensial database & password awal hanya di **Cloudflare secrets** — tidak di frontend/git.
+- Password bcrypt (pgcrypto) di dalam PostgreSQL; token sesi disimpan sebagai SHA-256; kedaluwarsa 12 jam; reset password mencabut seluruh sesi.
+- Cookie `HttpOnly; Secure; SameSite=None` + proteksi CSRF (header kustom) + validasi Origin + rate limiting (login 10/5 menit per IP+username; global 1500/menit per IP untuk mengakomodasi NAT sekolah).
+- Kunci jawaban **tidak pernah dikirim** ke browser peserta (terverifikasi pengujian E2E).
+- Audit log menyeluruh; backup berkala via **Dashboard → Backup Data (JSON)** dan export CSV.

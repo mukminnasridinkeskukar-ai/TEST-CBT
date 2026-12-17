@@ -23,15 +23,20 @@ export function json(data, status = 200, headers = {}) {
 export function corsHeaders(env, request) {
   const allowed = env.ALLOWED_ORIGIN || '*';
   const origin = request.headers.get('Origin') || '';
-  let allowOrigin = allowed;
-  if (allowed !== '*') {
+  // Sesi berbasis cookie memerlukan Allow-Credentials + origin eksplisit
+  // (bukan '*') untuk request lintas origin.
+  let allowOrigin;
+  if (allowed === '*') {
+    allowOrigin = origin || '*'; // mode pengembangan lokal
+  } else {
     const list = allowed.split(',').map((s) => s.trim()).filter(Boolean);
-    allowOrigin = list.includes(origin) ? origin : list[0] || '';
+    allowOrigin = list.includes(origin) ? origin : (list[0] || '');
   }
   return {
     'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-CBT-Client',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };

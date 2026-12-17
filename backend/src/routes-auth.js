@@ -2,7 +2,7 @@
 // TEST-CBT :: routes-auth.js — Login, logout, sesi, bootstrap superadmin
 // =====================================================================
 import { q } from './db.js';
-import { createSession, revokeSession, hashPasswordExpr } from './auth.js';
+import { createSession, revokeSession, hashPasswordExpr, sessionCookie, clearSessionCookie, COOKIE_NAME } from './auth.js';
 import {
   HttpError, json, readJson, rateLimit, clientIp, userAgent,
   reqStr, reqPassword, username, audit, nowISO,
@@ -69,10 +69,11 @@ export async function login(request, env, ctx) {
     action: 'LOGIN_OK', entityType: 'user', entityId: user.id, ip, userAgent: ua,
   });
 
+  // Sesi tersimpan di server (tabel sessions). Browser menerima cookie
+  // HttpOnly+Secure+SameSite=None; token TIDAK disimpan di storage JS.
   return json({
     ok: true,
     data: {
-      token,
       server_time: nowISO(),
       user: {
         id: user.id,
@@ -82,20 +83,24 @@ export async function login(request, env, ctx) {
       },
       participant,
     },
-  });
+  }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
 // ---------------------------------------------------------------------
 // POST /api/auth/logout
 // ---------------------------------------------------------------------
 export async function logout(request, env, ctx, { auth }) {
+  // Terima token dari cookie sesi (utama) atau Authorization (fallback)
+  const raw = request.headers.get('Cookie') || '';
+  const cm = raw.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([A-Za-z0-9]{32,128})`));
   const header = request.headers.get('Authorization') || '';
-  const m = header.match(/^Bearer\s+(\S{32,128})$/i);
-  if (m) await revokeSession(env, m[1]);
+  const bm = header.match(/^Bearer\s+(\S{32,128})$/i);
+  const tokenValue = cm ? cm[1] : (bm ? bm[1] : null);
+  if (tokenValue) await revokeSession(env, tokenValue);
   if (auth) {
     audit(env, ctx, { userId: auth.userId, action: 'LOGOUT', entityType: 'user', entityId: auth.userId });
   }
-  return json({ ok: true });
+  return json({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie() });
 }
 
 // ---------------------------------------------------------------------

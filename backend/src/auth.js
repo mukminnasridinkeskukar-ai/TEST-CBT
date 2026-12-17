@@ -9,6 +9,32 @@ import { q } from './db.js';
 import { HttpError } from './util.js';
 
 const SESSION_TTL_HOURS = 12;
+export const COOKIE_NAME = 'cbt_session';
+
+/**
+ * Cookie sesi berbasis server: HttpOnly (tidak terbaca JavaScript), Secure
+ * (khusus HTTPS), SameSite=None (frontend GitHub Pages ↔ API Workers lintas
+ * situs; None mewajibkan Secure). Token TIDAK disimpan di storage browser.
+ */
+export function sessionCookie(token, maxAgeSec = SESSION_TTL_HOURS * 3600) {
+  return `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=${maxAgeSec}`;
+}
+
+export function clearSessionCookie() {
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0`;
+}
+
+function getCookieToken(request) {
+  const raw = request.headers.get('Cookie') || '';
+  const m = raw.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([A-Za-z0-9]{32,128})`));
+  return m ? m[1] : null;
+}
+
+function getBearerToken(request) {
+  const header = request.headers.get('Authorization') || '';
+  const m = header.match(/^Bearer\s+(\S{32,128})$/i);
+  return m ? m[1] : null;
+}
 
 function sha256hex(str) {
   const data = new TextEncoder().encode(str);
@@ -56,12 +82,11 @@ export async function revokeAllUserSessions(env, userId) {
   await q(env, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [userId]);
 }
 
-/** Ambil konteks auth dari header Authorization. Null jika tidak ada token. */
+/** Ambil konteks auth dari cookie sesi (utama) atau header Authorization (fallback API client). */
 export async function authenticate(request, env, ctx) {
-  const header = request.headers.get('Authorization') || '';
-  const m = header.match(/^Bearer\s+(\S{32,128})$/i);
-  if (!m) return null;
-  const tokenHash = await sha256hex(m[1]);
+  const token = getCookieToken(request) || getBearerToken(request);
+  if (!token) return null;
+  const tokenHash = await sha256hex(token);
   const rows = await q(
     env,
     `SELECT u.id, u.username, u.full_name, u.is_active, r.name AS role, s.id AS session_id
