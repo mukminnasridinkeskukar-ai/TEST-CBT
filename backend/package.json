@@ -1,0 +1,19 @@
+{
+  "name": "test-cbt-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TEST-CBT Backend API (Cloudflare Workers + Neon PostgreSQL) - Seleksi Tenaga Medis dan Tenaga Kesehatan Kab. Kutai Kartanegara",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/run-e2e.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "wrangler": "^4.0.0"
+  }
+}

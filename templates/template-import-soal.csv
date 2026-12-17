@@ -1,0 +1,3 @@
+kategori;formasi;pertanyaan;gambar_url;pilihan_a;pilihan_b;pilihan_c;pilihan_d;pilihan_e;kunci;tingkat_kesulitan;pembahasan;status_aktif
+UMUM;;Ketentuan mengenai kategori soal UMUM: kolom formasi dibiarkan kosong. Isi kunci dengan huruf A-E dan tingkat kesulitan MUDAH/SEDANG/SULIT.;;Jawaban A;Jawaban B;Jawaban C;Jawaban D;Jawaban E;A;SEDANG;Isi pembahasan bila perlu (opsional).;YA
+KHUSUS;DOKUM;Contoh soal khusus: kolom formasi diisi kode atau nama formasi yang sudah ada di master formasi.;;Opsi A;Opsi B;Opsi C;Opsi D;Opsi E;B;SULIT;;YA

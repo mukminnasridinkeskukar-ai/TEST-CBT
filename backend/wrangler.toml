@@ -1,0 +1,35 @@
+# ============================================================
+# TEST-CBT Backend API — Konfigurasi Cloudflare Workers
+# ============================================================
+name = "test-cbt-api"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Cron: setiap menit finalisasi otomatis ujian yang waktunya habis
+[triggers]
+crons = ["*/1 * * * *"]
+
+# ------------------------------------------------------------
+# Variabel non-rahasia. SESUAIKAN sebelum deploy produksi.
+# ------------------------------------------------------------
+[vars]
+# Origin frontend (GitHub Pages). Gunakan "*" hanya untuk pengembangan lokal.
+# Contoh: "https://username.github.io"
+ALLOWED_ORIGIN = "*"
+
+# Offset zona waktu pelaksanaan terhadap UTC (WITA Kutai Kartanegara = +8 jam).
+TZ_OFFSET_MINUTES = "480"
+
+# Metode hash password pgcrypto: "bf" (bcrypt) untuk produksi Neon.
+PASSWORD_SALT_METHOD = "bf"
+# Cost/rounds bcrypt (10-12 disarankan untuk produksi).
+PASSWORD_SALT_ROUNDS = "11"
+
+# ------------------------------------------------------------
+# SECRETS — jangan ditulis di file ini. Set via CLI:
+#   npx wrangler secret put DATABASE_URL
+#   npx wrangler secret put BOOTSTRAP_SECRET
+# DATABASE_URL     : koneksi Neon (postgres://...neon.tech/...?sslmode=require)
+# BOOTSTRAP_SECRET : kunci satu kali untuk membuat superadmin pertama
+#                    lewat POST /api/setup/bootstrap
+# ------------------------------------------------------------
