@@ -1,7 +1,8 @@
 // =====================================================================
 // TEST-CBT :: test/preview-server.mjs
-// Server pengembangan lokal: menyajikan frontend statis + API Worker
-// (kode produksi yang sama) di atas PGlite, dengan data contoh.
+// Server pengembangan lokal: menyajikan frontend statis (root repo:
+// index.html + assets/) + API Worker (kode produksi yang sama) di atas
+// PGlite, dengan data contoh.
 // Jalankan:  node test/preview-server.mjs  →  http://localhost:8787
 // =====================================================================
 import { createTestEnv, localWita } from './harness.mjs';
@@ -11,7 +12,8 @@ import { dirname, join, extname } from 'node:path';
 import http from 'node:http';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // backend/
-const FRONT = join(ROOT, '..', 'frontend');
+// Frontend statis berada di root repositori (index.html + assets/)
+const FRONT = join(ROOT, '..');
 const PORT = 8787;
 
 const { call, worker, env, getJar } = await createTestEnv();
@@ -67,8 +69,7 @@ async function seed() {
     target_mode: 'FORMATION', formation_id: DOKUM, status: 'AKTIF',
   } });
   console.log('jadwal contoh:', rS.status);
-  console.log('SEED SELESAI. Login contoh → superadmin / Admin@2026!Kukar ; peserta001 / Peserta#2026');
-}
+  console.log('SEED SELESAI. Login contoh → superadmin / Admin@2026!Kukar ; peserta001 / Peserta#2026');}
 
 await seed();
 

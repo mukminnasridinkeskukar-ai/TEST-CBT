@@ -108,12 +108,14 @@ Endpoint `POST /api/setup/bootstrap` (dengan `BOOTSTRAP_SECRET`) tetap tersedia 
 
 ## 4. Frontend — GitHub Pages (hosting tetap)
 
-1. Repository GitHub yang sama: unggah/perbarui isi folder `frontend/` (3 file).
-2. **Penting:** `script.js` baris atas:
+Struktur frontend berada di **root repositori**: satu file `index.html` + aset terpisah (`assets/css/style.css`, `assets/js/app.js`, `assets/images/`).
+
+1. Repository GitHub yang sama: pastikan `index.html`, `assets/`, `backend/`, `database/`, `templates/`, `docs/` berada di root (sudah demikian di repositori ini).
+2. **Penting:** `assets/js/app.js` baris atas:
    ```js
    const API_BASE = 'https://test-cbt-api.<subdomain>.workers.dev';
    ```
-3. GitHub → Settings → Pages → branch `main`, folder `/ (root)` → Save. URL aplikasi **tidak berubah**.
+3. GitHub → Settings → Pages → Source: **Deploy from a branch**, branch `main`, folder **`/ (root)`** → Save. URL aplikasi **tidak berubah** (jika sebelumnya Pages menayangkan folder lain seperti `/frontend` atau `/docs`, cukup alihkan ke `/ (root)` — satu-satunya penyesuaian setelan, bukan penggantian hosting).
 4. Pastikan `ALLOWED_ORIGIN` di Worker = origin GitHub Pages persis (untuk cookie kredensial), lalu `npx wrangler deploy`.
 
 Catatan penting migrasi ini:

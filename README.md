@@ -10,11 +10,16 @@ Platform CBT operasional (bukan prototype): pengelolaan peserta & akun, bank soa
 
 ```
 test-cbt/
-├── frontend/                  # Deploy ke GitHub Pages
-│   ├── index.html             # Struktur halaman (splash 3 detik, shell aplikasi)
-│   ├── style.css              # Desain Healthcare Government Premium (responsif)
-│   └── script.js              # Seluruh logika: router, CBT engine, panel admin
-├── backend/                   # Deploy ke Cloudflare Workers (repo yang sama)
+├── index.html                 # Entry point frontend — deploy ke GitHub Pages (root)
+├── assets/
+│   ├── css/
+│   │   └── style.css          # Desain Healthcare Government Premium (responsif)
+│   ├── js/
+│   │   └── app.js             # Entry point JS: router, CBT engine, panel admin
+│   └── images/
+│       ├── logo.png           # Logo aplikasi (512px, identitas brand)
+│       └── favicon.ico        # Favicon multi-ukuran
+├── backend/                   # API — deploy ke Cloudflare Workers (repo yang sama)
 │   ├── src/
 │   │   ├── index.js           # Router + migrasi otomatis + cron finalisasi
 │   │   ├── db.js              # Neon serverless driver (q stateless + tx transaksional)
@@ -44,6 +49,8 @@ test-cbt/
     ├── PANDUAN-SUPERADMIN.md  # Buku operasional superadmin
     └── PANDUAN-PESERTA.md     # Buku panduan peserta
 ```
+
+> **Catatan arsitektur:** folder `backend/` sekaligus merupakan seluruh lapisan API aplikasi (Cloudflare Worker yang dideploy dari repo ini) — frontend statis TIDAK pernah mengakses Neon secara langsung; seluruh autentikasi dan operasi database melewati backend server-side.
 
 ## Arsitektur
 

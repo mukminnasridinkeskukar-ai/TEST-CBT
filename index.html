@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <!-- ===================== METADATA DASAR & SEO ===================== -->
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="TEST-CBT — Platform Computer Based Test resmi Seleksi Tenaga Medis dan Tenaga Kesehatan Pemerintah Kabupaten Kutai Kartanegara. Timer berbasis waktu server, jawaban tersimpan otomatis ke database pusat, 120 soal per peserta.">
+  <meta name="keywords" content="CBT, computer based test, seleksi tenaga medis, tenaga kesehatan, Kutai Kartanegara, Dinas Kesehatan, Pemerintah Kabupaten Kutai Kartanegara">
+  <meta name="author" content="Dinas Kesehatan Kabupaten Kutai Kartanegara">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0B1D3A">
+
+  <!-- Open Graph (pratinjau berbagi tautan) -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TEST-CBT Kutai Kartanegara">
+  <meta property="og:title" content="TEST-CBT — Seleksi Tenaga Medis & Tenaga Kesehatan Kab. Kutai Kartanegara">
+  <meta property="og:description" content="Platform Computer Based Test resmi Pemerintah Kabupaten Kutai Kartanegara. Terlindungi, terukur, dan transparan.">
+  <meta property="og:image" content="assets/images/logo.png">
+  <meta property="og:locale" content="id_ID">
+
+  <title>TEST-CBT — Seleksi Tenaga Medis & Tenaga Kesehatan Kab. Kutai Kartanegara</title>
+
+  <!-- ===================== IDENTITAS APLIKASI ===================== -->
+  <link rel="icon" href="assets/images/favicon.ico">
+  <link rel="apple-touch-icon" href="assets/images/logo.png">
+
+  <!-- ===================== FONT & STYLESHEET EKSTERNAL ===================== -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+
+  <!-- ===================== LANDING / SPLASH (3 detik) ===================== -->
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-bg">
+      <span class="orb orb-1"></span>
+      <span class="orb orb-2"></span>
+      <span class="orb orb-3"></span>
+      <div class="grid-lines"></div>
+    </div>
+    <div class="splash-content">
+      <div class="splash-logo">
+        <span class="pulse-ring"></span>
+        <span class="pulse-ring ring-2"></span>
+        <svg class="logo-mark" viewBox="0 0 96 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="4" y="4" width="88" height="88" rx="22" fill="url(#lg1)"/>
+          <path d="M48 24v48M24 48h48" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+          <path d="M14 62h14l5-12 6 20 6-14 4 6h33" stroke="#00E5C0" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          <defs>
+            <linearGradient id="lg1" x1="4" y1="4" x2="92" y2="92" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#12305E"/>
+              <stop offset="0.55" stop-color="#1565C0"/>
+              <stop offset="1" stop-color="#00BFA6"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <h1 class="splash-title">TEST<span class="accent">-CBT</span></h1>
+      <p class="splash-sub">Computer Based Test — Seleksi Tenaga Medis dan Tenaga Kesehatan<br>Kabupaten Kutai Kartanegara</p>
+      <div class="splash-bar"><span></span></div>
+      <p class="splash-foot">Dinas Kesehatan · Pemerintah Kabupaten Kutai Kartanegara</p>
+    </div>
+  </div>
+
+  <!-- ===================== APLIKASI ===================== -->
+  <div id="app" class="app-root" hidden></div>
+
+  <!-- Toast & modal global -->
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <div id="confirm-root"></div>
+
+  <!-- ===================== JAVASCRIPT EKSTERNAL ===================== -->
+  <!-- Chart.js (CDN) untuk grafik dashboard; app.js memiliki fallback bila CDN tidak tersedia -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <!-- Entry point logika aplikasi frontend -->
+  <script src="assets/js/app.js" defer></script>
+</body>
+</html>
