@@ -83,7 +83,20 @@ Worker aktif di `https://test-cbt-api.<subdomain>.workers.dev` (lihat output dep
 
 ### 3. Verifikasi Akun Superadmin di Neon
 
-Setelah deploy, pastikan seeding berjalan (cukup sekali):
+**Cara paling praktis** — skrip verifikasi all-in-one (cek koneksi, 19 tabel, record
+superadmin + hash bcrypt, lalu LOGIN nyata via API produksi):
+
+```bash
+cd backend
+DATABASE_URL="postgres://…neon.tech/db?sslmode=require" \
+API_BASE="https://test-cbt-api.<subdomain>.workers.dev" \
+SUPERADMIN_PASSWORD="Admin@2026!Kukar" \
+node test/verify-neon.mjs
+```
+
+Semua baris harus `PASS` (kredensial hanya dibaca dari environment, tidak pernah dicetak).
+
+Alternatif verifikasi manual — pastikan seeding berjalan (cukup sekali):
 
 ```bash
 curl -s -X POST "https://test-cbt-api.<subdomain>.workers.dev/api/auth/login" \
@@ -105,6 +118,8 @@ WHERE lower(u.username) = 'superadmin';
 > **Rekomendasi keamanan:** setelah login pertama, ganti password melalui menu *Akun Superadmin → Reset PW*, lalu set `SUPERADMIN_ENFORCE_CREDENTIALS = "false"` di `wrangler.toml` dan deploy ulang agar password baru Anda tidak di-reset otomatis oleh migrasi.
 
 Endpoint `POST /api/setup/bootstrap` (dengan `BOOTSTRAP_SECRET`) tetap tersedia sebagai alat operasional, namun **tidak lagi diperlukan** karena seeding otomatis; endpoint menolak membuat duplikat (409).
+
+**Fallback (hanya bila migrasi Worker tidak dapat dijalankan):** `database/seed-superadmin.sql` membuat akun superadmin langsung dari Neon SQL Editor — SQL murni, idempoten (tidak pernah menimpa akun yang sudah ada), password di-hash bcrypt pgcrypto `gen_salt('bf',11)` persis metode backend. Validasi otomatis: `node backend/test/check-seed-sql.mjs` (7 cek, semuanya lulus).
 
 ## 4. Frontend — GitHub Pages (hosting tetap)
 

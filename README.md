@@ -36,11 +36,15 @@ test-cbt/
 │   ├── wrangler.toml          # Konfigurasi Worker + cron + variabel superadmin
 │   ├── package.json
 │   └── test/
-│       ├── harness.mjs        # Harness: Worker asli + PostgreSQL lokal (PGlite)
-│       ├── run-e2e.mjs        # 152 pengujian E2E (npm test) — SEMUA LULUS
-│       └── preview-server.mjs # Server demo lokal: frontend+API+data contoh
+│       ├── harness.mjs            # Harness: Worker asli + PostgreSQL lokal (PGlite)
+│       ├── run-e2e.mjs            # 152 pengujian E2E (npm test) — SEMUA LULUS
+│       ├── prove-superadmin.mjs   # Bukti nyata akun superadmin: seed, login, ganti password (20 cek)
+│       ├── verify-neon.mjs        # Verifikasi akun & koneksi di NEON PRODUKSI (1 perintah)
+│       ├── check-seed-sql.mjs     # Validasi seed-superadmin.sql (idempoten, 7 cek)
+│       └── preview-server.mjs     # Server demo lokal: frontend+API+data contoh
 ├── database/
-│   └── schema.sql             # Skema Neon PostgreSQL (19 tabel, indeks, trigger, seed)
+│   ├── schema.sql             # Skema Neon PostgreSQL (19 tabel, indeks, trigger, seed)
+│   └── seed-superadmin.sql    # Fallback bootstrap superadmin langsung di Neon SQL Editor
 ├── templates/
 │   ├── template-import-soal.csv
 │   └── template-import-peserta.csv
